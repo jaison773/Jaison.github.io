@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>30-second clip splitter</title>
+<style>
+:root{--bg:#f3f6fb;--ink:#14202e;--mute:#5b6b7d;--card:#fff;--line:#d5dde8;--acc:#1f5eff;--accink:#fff;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f151d;--ink:#e8eef6;--mute:#93a3b6;--card:#18212c;--line:#2a3646;--acc:#6b96ff;--accink:#0b1220}}
+:root[data-theme="dark"]{--bg:#0f151d;--ink:#e8eef6;--mute:#93a3b6;--card:#18212c;--line:#2a3646;--acc:#6b96ff;--accink:#0b1220}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Trebuchet MS",Verdana,sans-serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:1.6rem;line-height:1.2;margin:8px 0 6px;letter-spacing:-.01em}
+p.sub{margin:0 0 16px;color:var(--mute)}
+.tabs{display:flex;gap:8px;margin-bottom:6px}
+.tabs button{flex:1;background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.tabs button[aria-selected="true"]{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+label{display:block;font-weight:700;font-size:.9rem;margin:14px 0 6px}
+input{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+input:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+select{width:100%;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+input[type=range]{padding:0}
+.chk{display:flex;gap:8px;align-items:center;font-weight:400;margin-top:10px}
+.chk input{width:auto}
+canvas{display:block;margin:12px auto 0;max-height:420px;max-width:100%;border-radius:8px;background:#000}
+.row{display:flex;gap:10px}.row>div{flex:1}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:12px 16px;background:var(--acc);color:var(--accink);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.ghost{background:transparent;color:var(--acc);border:1px solid var(--line);padding:8px 12px}
+.go{width:100%;margin-top:16px}
+.err{color:#d33;margin-top:10px;min-height:1.2em}
+.sum{margin:22px 0 10px;font-weight:700}
+.clip{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+.clip b{font-variant-numeric:tabular-nums}
+.clip a{color:var(--acc);font-weight:700;text-decoration:none}
+.sec{margin-top:26px}
+pre{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto;font-size:.8rem;margin:8px 0}
+.note{color:var(--mute);font-size:.88rem}
+video{width:100%;border-radius:8px;background:#000;margin-top:12px;max-height:240px}
+.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:10px 0}
+.bar i{display:block;height:100%;width:0;background:var(--acc)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Split a video into 30-second clips</h1>
+<p class="sub">Upload a video to create compatible MP4 clips, or paste a YouTube link to get a clip plan.</p>
+
+<div class="tabs" role="tablist">
+<button role="tab" id="t-file" aria-selected="true">Upload file</button>
+<button role="tab" id="t-yt" aria-selected="false">YouTube link</button>
+</div>
+
+<section id="p-file">
+<label for="file">Video file</label>
+<input id="file" type="file" accept="video/*">
+<label for="fclip">Clip length (seconds)</label>
+<input id="fclip" type="number" min="5" max="600" value="60">
+<label for="fstart">Start from clip number</label>
+<input id="fstart" type="number" min="1" value="1">
+<label class="chk" for="autosave"><input id="autosave" type="checkbox" checked> Save each clip automatically (stops the page running out of memory)</label>
+<label for="mode">Frame</label>
+<select id="mode"><option value="fill">Portrait 9:16 – fill the screen</option><option value="blur">Portrait 9:16 – blurred background</option><option value="orig">Keep original (landscape)</option></select>
+<div id="focusrow" hidden>
+<label for="focus">Subject position (left to right)</label>
+<input id="focus" type="range" min="0" max="100" value="50">
+<label class="chk" for="auto"><input id="auto" type="checkbox"> Auto-follow the face</label>
+</div>
+<canvas id="cv" width="720" height="1280" hidden></canvas>
+<video id="vid" controls playsinline hidden></video>
+<button class="go" id="fgo" disabled>Make clips</button>
+<p class="note">Portrait modes crop the video to 9:16 like Shorts. Uses FFmpeg in your browser to create standard MP4 clips. Keep this tab open while processing.</p>
+<div class="bar" id="bar" hidden><i id="barfill"></i></div>
+<div id="status" class="note"></div>
+<div class="err" id="ferr" role="alert"></div>
+<video id="pv" controls playsinline hidden></video>
+<div id="flist"></div>
+</section>
+
+<section id="p-yt" hidden>
+<label for="url">YouTube link</label>
+<input id="url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+<div class="row">
+<div><label for="len">Video length (mm:ss)</label><input id="len" placeholder="12:40"></div>
+<div><label for="clip">Clip length (seconds)</label><input id="clip" type="number" min="5" max="600" value="60"></div>
+</div>
+<button class="go" id="go">Make clip plan</button>
+<div class="err" id="err" role="alert"></div>
+<p class="note">A web page can’t download YouTube videos itself. Each clip has a button that copies a command which downloads just that clip on your computer (needs yt-dlp and ffmpeg).</p>
+<div id="out" hidden>
+<div class="sum" id="sum"></div>
+<div id="list"></div>
+<div class="sec">
+<div class="sum">Cut them into files</div>
+<p class="note">Needs yt-dlp and ffmpeg installed. Only use videos you own or have permission to clip.</p>
+<pre id="cmd"></pre>
+<button class="ghost" id="copy">Copy command</button>
+</div>
+</div>
+</section>
+</main>
+<script>
+var $=function(i){return document.getElementById(i)};
+function two(n){return String(n).padStart(2,"0")}
+function fmt(s){s=Math.round(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;return (h?h+":"+two(m):m)+":"+two(r)}
+
+/* tabs */
+function tab(f){
+  $("t-file").setAttribute("aria-selected",f);$("t-yt").setAttribute("aria-selected",!f);
+  $("p-file").hidden=!f;$("p-yt").hidden=f;
+}
+$("t-file").onclick=function(){tab(true)};$("t-yt").onclick=function(){tab(false)};
+
+/* ---------- local file: FFmpeg.wasm ---------- */
+var v=$("vid"), busy=false, ffmpeg=null, ffmpegReady=false;
+var cv=$("cv"), cx=cv.getContext("2d"), focus=0.5;
+$("file").onchange=function(){
+  var f=this.files[0];$("ferr").textContent="";$("flist").innerHTML="";
+  if(!f){$("fgo").disabled=true;return}
+  $("status").textContent="Loading "+f.name+"…";$("fgo").disabled=true;
+  v.onloadedmetadata=function(){
+    if(!isFinite(v.duration)||v.duration<1){$("ferr").textContent="Couldn’t read this video’s length. Try an MP4 (H.264) video.";return}
+    $("status").textContent="Length "+fmt(v.duration)+". Ready.";
+    showMode();$("fgo").disabled=false;
+  };
+  v.onerror=function(){$("status").textContent="";$("ferr").textContent="This browser cannot play this video. Convert it to MP4 (H.264) and try again.";$("fgo").disabled=true};
+  v.src=URL.createObjectURL(f);v.hidden=false;v.load();
+};
+function showMode(){
+  var m=$("mode").value;cv.hidden=(m==="orig");v.hidden=(m!=="orig");
+  $("focusrow").hidden=(m!=="fill");draw();
+}
+function cover(w,h,fx){
+  var vw=v.videoWidth,vh=v.videoHeight,sc=Math.max(w/vw,h/vh),sw=w/sc,sh=h/sc;
+  var sx=Math.min(Math.max(fx*vw-sw/2,0),vw-sw),sy=(vh-sh)/2;
+  cx.drawImage(v,sx,sy,sw,sh,0,0,w,h);
+}
+function draw(){
+  if(!v.videoWidth)return;var W=cv.width,H=cv.height,m=$("mode").value;
+  if(m==="blur"){cx.save();cx.filter="blur(28px)";cover(W,H,.5);cx.restore();cx.fillStyle="rgba(0,0,0,.25)";cx.fillRect(0,0,W,H);var sc=W/v.videoWidth,dh=v.videoHeight*sc;cx.drawImage(v,0,(H-dh)/2,W,dh)}
+  else if(m==="fill")cover(W,H,focus);
+}
+$("mode").onchange=showMode;$("focus").oninput=function(){focus=this.value/100;draw()};
+v.addEventListener("seeked",draw);v.addEventListener("loadeddata",showMode);
+
+async function loadFFmpeg(){
+  if(ffmpegReady)return;
+  $("status").textContent="Loading video engine (first time may take a minute)…";
+  try{
+    const {FFmpeg}=await import("https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.12.15/dist/esm/index.js");
+    const {toBlobURL}=await import("https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.2/dist/esm/index.js");
+    ffmpeg=new FFmpeg();
+    ffmpeg.on("progress",({progress})=>{$("barfill").style.width=Math.max(0,Math.min(100,progress*100))+"%"});
+    const base="https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd";
+    await ffmpeg.load({coreURL:await toBlobURL(base+"/ffmpeg-core.js","text/javascript"),wasmURL:await toBlobURL(base+"/ffmpeg-core.wasm","application/wasm")});
+    ffmpegReady=true;
+  }catch(e){throw new Error("Could not load FFmpeg. Check internet connection and reopen this page.")}
+}
+$("fgo").onclick=async function(){
+  if(busy)return;var file=$("file").files[0];if(!file)return;
+  var step=Math.max(5,Math.min(600,parseInt($("fclip").value,10)||60));
+  var first=Math.max(1,parseInt($("fstart").value,10)||1),total=v.duration,n=Math.ceil(total/step);
+  busy=true;this.disabled=true;$("ferr").textContent="";$("flist").innerHTML="";$("bar").hidden=false;
+  try{
+    await loadFFmpeg();
+    const {fetchFile}=await import("https://cdn.jsdelivr.net/npm/@ffmpeg/util@0.12.2/dist/esm/index.js");
+    var input="input_"+(file.name.replace(/[^\w.-]/g,"_")||"video.mp4");
+    await ffmpeg.writeFile(input,await fetchFile(file));
+    for(var i=first-1;i<n;i++){
+      var s=i*step,e=Math.min(s+step,total),name="clip_"+String(i+1).padStart(3,"0")+".mp4";
+      $("status").textContent="Creating clip "+(i+1)+" of "+n+" ("+fmt(s)+" – "+fmt(e)+")";
+      var args=["-ss",String(s),"-i",input,"-t",String(e-s)];
+      if($("mode").value==="orig")args=args.concat(["-vf","setsar=1"]);
+      else if($("mode").value==="fill")args=args.concat(["-vf","scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,setsar=1"]);
+      else args=args.concat(["-vf","scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1"]);
+      args=args.concat(["-c:v","libx264","-preset","ultrafast","-crf","23","-c:a","aac","-movflags","+faststart",name]);
+      await ffmpeg.exec(args);
+      var data=await ffmpeg.readFile(name),blob=new Blob([data.buffer],{type:"video/mp4"});
+      if($("autosave").checked){
+        var a=document.createElement("a"),u=URL.createObjectURL(blob);a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
+        addSaved(i+1,s,e,name,blob.size);
+      }else addClip(i+1,s,e,blob,"mp4");
+      await ffmpeg.deleteFile(name);
+    }
+    await ffmpeg.deleteFile(input);
+    $("status").textContent="Done! Clips created as standard MP4 (H.264/AAC).";
+  }catch(err){$("ferr").textContent=(err&&err.message)||"Clip creation failed. Try a smaller video or use Chrome."}
+  busy=false;this.disabled=false;$("bar").hidden=true;
+};
+function addSaved(n,s,e,name,size){
+  var d=document.createElement("div");d.className="clip";
+  d.innerHTML="<span>Clip "+n+" &nbsp;<b>"+fmt(s)+" – "+fmt(e)+"</b> <small>"+(size/1048576).toFixed(1)+" MB</small></span><span class=\"note\">Downloaded "+name+"</span>";
+  $("flist").appendChild(d);
+}
+function addClip(n,s,e,blob,ext){
+  var d=document.createElement("div");d.className="clip";var name="clip_"+String(n).padStart(3,"0")+"."+ext;
+  d.innerHTML="<span>Clip "+n+" &nbsp;<b>"+fmt(s)+" – "+fmt(e)+"</b> <small>"+(blob.size/1048576).toFixed(1)+" MB</small></span>";
+  var pl=document.createElement("button");pl.className="ghost";pl.textContent="Play";
+  pl.onclick=function(){var p=$("pv");if(p.src)URL.revokeObjectURL(p.src);p.src=URL.createObjectURL(blob);p.hidden=false;p.play().catch(function(){});p.scrollIntoView({block:"center"})};
+  var b=document.createElement("button");b.className="ghost";b.textContent="Save";
+  b.onclick=function(){var a=document.createElement("a"),u=URL.createObjectURL(blob);a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);b.textContent="Saved"};
+  var w=document.createElement("span");w.style.cssText="display:flex;gap:6px";w.appendChild(pl);w.appendChild(b);d.appendChild(w);$("flist").appendChild(d);
+}
+
+/* ---------- YouTube plan ---------- */
+function ytid(u){
+  try{
+    var x=new URL(u.trim());
+    if(x.hostname.indexOf("youtu.be")>-1)return x.pathname.slice(1);
+    var q=x.searchParams.get("v");if(q)return q;
+    var m=x.pathname.match(/\/(shorts|embed|live)\/([\w-]{11})/);if(m)return m[2];
+  }catch(e){}
+  return null;
+}
+function parse(t){
+  var p=t.trim().split(":").map(Number);
+  if(!t.trim()||p.length>3||p.some(function(n){return isNaN(n)||n<0}))return null;
+  return p.reduce(function(a,n){return a*60+n},0);
+}
+var cmdText="";
+$("go").onclick=function(){
+  $("err").textContent="";
+  var id=ytid($("url").value),total=parse($("len").value),step=parseInt($("clip").value,10)||30;
+  if(!id){$("err").textContent="That doesn’t look like a YouTube link. Paste the full video address.";return}
+  if(!total){$("err").textContent="Enter the video length, for example 12:40.";return}
+  var list=$("list");list.innerHTML="";var n=0;
+  for(var s=0;s<total;s+=step){
+    n++;var e=Math.min(s+step,total);
+    var d=document.createElement("div");d.className="clip";
+    d.innerHTML="<span>Clip "+n+" &nbsp;<b>"+fmt(s)+" – "+fmt(e)+"</b></span>";
+    (function(n,s,e,d){
+      var b=document.createElement("button");b.className="ghost";b.textContent="Copy download command";
+      b.onclick=function(){
+        var c="yt-dlp -f mp4 --download-sections \"*"+s+"-"+e+"\" --force-keyframes-at-cuts -o \"clip_"+String(n).padStart(3,"0")+".mp4\" \"https://www.youtube.com/watch?v="+id+"\"";
+        try{navigator.clipboard.writeText(c).then(function(){b.textContent="Copied"})}catch(x){b.textContent="Copy failed"}
+      };
+      d.appendChild(b);
+    })(n,s,e,d);
+    list.appendChild(d);
+  }
+  $("sum").textContent=n+" clips of "+step+" seconds";
+  cmdText="yt-dlp -f mp4 -o full.mp4 \"https://www.youtube.com/watch?v="+id+"\"\n"+
+    "ffmpeg -i full.mp4 -c:v libx264 -c:a aac -f segment -segment_time "+step+
+    " -reset_timestamps 1 -force_key_frames \"expr:gte(t,n_forced*"+step+")\" clip_%03d.mp4";
+  $("cmd").textContent=cmdText;$("out").hidden=false;
+};
+$("copy").onclick=function(){
+  var b=this;
+  try{navigator.clipboard.writeText(cmdText).then(function(){b.textContent="Copied"})}catch(e){b.textContent="Select the text and copy"}
+};
+</script>
+</body>
+</html>
